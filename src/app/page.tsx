@@ -1,103 +1,269 @@
-import Image from "next/image";
+"use client";
+import LatentSpaceVisualizer from "@/components/LatentSpaceVisualiser";
+import type React from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
+
+interface Position {
+  x: number;
+  y: number;
+}
+
+interface Velocity {
+  x: number;
+  y: number;
+}
 
 export default function Home() {
-  return (
-    <div className="font-sans grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20">
-      <main className="flex flex-col gap-[32px] row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="font-mono list-inside list-decimal text-sm/6 text-center sm:text-left">
-          <li className="mb-2 tracking-[-.01em]">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] font-mono font-semibold px-1 py-0.5 rounded">
-              src/app/page.tsx
-            </code>
-            .
-          </li>
-          <li className="tracking-[-.01em]">
-            Save and see your changes instantly.
-          </li>
-        </ol>
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const joystickRef = useRef<HTMLDivElement>(null);
+  const knobRef = useRef<HTMLDivElement>(null);
+  const animationRef = useRef<number>(0);
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:w-auto"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
+  const [dotPosition, setDotPosition] = useState<Position>({ x: 0, y: 0 });
+  const [velocity, setVelocity] = useState<Velocity>({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+  const [joystickPosition, setJoystickPosition] = useState<Position>({
+    x: 0,
+    y: 0,
+  });
+
+  const DOT_SIZE = 8;
+  const MAX_SPEED = 2;
+  const JOYSTICK_SIZE = 120;
+  const KNOB_SIZE = 40;
+  const CANVAS_SIZE = 400;
+
+  // Convert dot position from canvas coordinates (0-400) to latent space (-3 to +3)
+  const convertToLatentSpace = (canvasPos: number): number => {
+    return (canvasPos / CANVAS_SIZE) * 6 - 3;
+  };
+
+  // Initialize dot position to center of canvas
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (canvas) {
+      setDotPosition({
+        x: canvas.width / 2,
+        y: canvas.height / 2,
+      });
+    }
+  }, []);
+
+  // Handle keyboard input
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      switch (e.key) {
+        case "ArrowUp":
+          setVelocity((prev) => ({ ...prev, y: -MAX_SPEED }));
+          break;
+        case "ArrowDown":
+          setVelocity((prev) => ({ ...prev, y: MAX_SPEED }));
+          break;
+        case "ArrowLeft":
+          setVelocity((prev) => ({ ...prev, x: -MAX_SPEED }));
+          break;
+        case "ArrowRight":
+          setVelocity((prev) => ({ ...prev, x: MAX_SPEED }));
+          break;
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      switch (e.key) {
+        case "ArrowUp":
+        case "ArrowDown":
+          setVelocity((prev) => ({ ...prev, y: 0 }));
+          break;
+        case "ArrowLeft":
+        case "ArrowRight":
+          setVelocity((prev) => ({ ...prev, x: 0 }));
+          break;
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keyup", handleKeyUp);
+
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keyup", handleKeyUp);
+    };
+  }, []);
+
+  // Handle joystick input
+  const handleJoystickMove = useCallback((clientX: number, clientY: number) => {
+    const joystick = joystickRef.current;
+    if (!joystick) return;
+
+    const rect = joystick.getBoundingClientRect();
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+
+    const deltaX = clientX - centerX;
+    const deltaY = clientY - centerY;
+    const distance = Math.sqrt(deltaX * deltaX + deltaY * deltaY);
+    const maxDistance = (JOYSTICK_SIZE - KNOB_SIZE) / 2;
+
+    if (distance <= maxDistance) {
+      setJoystickPosition({ x: deltaX, y: deltaY });
+      setVelocity({
+        x: (deltaX / maxDistance) * MAX_SPEED,
+        y: (deltaY / maxDistance) * MAX_SPEED,
+      });
+    } else {
+      const angle = Math.atan2(deltaY, deltaX);
+      const limitedX = Math.cos(angle) * maxDistance;
+      const limitedY = Math.sin(angle) * maxDistance;
+
+      setJoystickPosition({ x: limitedX, y: limitedY });
+      setVelocity({
+        x: (limitedX / maxDistance) * MAX_SPEED,
+        y: (limitedY / maxDistance) * MAX_SPEED,
+      });
+    }
+  }, []);
+
+  const handleJoystickStart = (e: React.MouseEvent | React.TouchEvent) => {
+    setIsDragging(true);
+    const clientX = "touches" in e ? e.touches[0].clientX : e.clientX;
+    const clientY = "touches" in e ? e.touches[0].clientY : e.clientY;
+    handleJoystickMove(clientX, clientY);
+  };
+
+  const handleJoystickEnd = () => {
+    setIsDragging(false);
+    setJoystickPosition({ x: 0, y: 0 });
+    setVelocity({ x: 0, y: 0 });
+  };
+
+  useEffect(() => {
+    const handleMouseMove = (e: MouseEvent) => {
+      if (isDragging) {
+        handleJoystickMove(e.clientX, e.clientY);
+      }
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (isDragging) {
+        e.preventDefault();
+        handleJoystickMove(e.touches[0].clientX, e.touches[0].clientY);
+      }
+    };
+
+    if (isDragging) {
+      document.addEventListener("mousemove", handleMouseMove);
+      document.addEventListener("mouseup", handleJoystickEnd);
+      document.addEventListener("touchmove", handleTouchMove, {
+        passive: false,
+      });
+      document.addEventListener("touchend", handleJoystickEnd);
+    }
+
+    return () => {
+      document.removeEventListener("mousemove", handleMouseMove);
+      document.removeEventListener("mouseup", handleJoystickEnd);
+      document.removeEventListener("touchmove", handleTouchMove);
+      document.removeEventListener("touchend", handleJoystickEnd);
+    };
+  }, [isDragging, handleJoystickMove]);
+
+  // Animation loop
+  useEffect(() => {
+    const animate = () => {
+      const canvas = canvasRef.current;
+      const ctx = canvas?.getContext("2d");
+      if (!canvas || !ctx) return;
+
+      // Update dot position
+      setDotPosition((prev) => {
+        const newX = Math.max(
+          DOT_SIZE,
+          Math.min(canvas.width - DOT_SIZE, prev.x + velocity.x)
+        );
+        const newY = Math.max(
+          DOT_SIZE,
+          Math.min(canvas.height - DOT_SIZE, prev.y + velocity.y)
+        );
+        return { x: newX, y: newY };
+      });
+
+      // Clear canvas
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Draw dot
+      ctx.fillStyle = "#000000";
+      ctx.beginPath();
+      ctx.arc(dotPosition.x, dotPosition.y, DOT_SIZE, 0, 2 * Math.PI);
+      ctx.fill();
+
+      animationRef.current = requestAnimationFrame(animate);
+    };
+
+    animationRef.current = requestAnimationFrame(animate);
+
+    return () => {
+      if (animationRef.current) {
+        cancelAnimationFrame(animationRef.current);
+      }
+    };
+  }, [dotPosition, velocity]);
+
+  return (
+    <div className="h-screen bg-background p-4 flex flex-col overflow-hidden items-center">
+      <div className="max-w-xl">
+        {/* Canvas - takes up most of the space */}
+        <div className="flex-1 flex items-center justify-center">
+          <div className="w-full max-w-md aspect-square">
+            <canvas
+              ref={canvasRef}
+              width={400}
+              height={400}
+              className="w-full h-full bg-white border border-border rounded-lg shadow-sm"
             />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 w-full sm:w-auto md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
+          </div>
         </div>
-      </main>
-      <footer className="row-start-3 flex gap-[24px] flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
+
+        {/* Bottom section with generated image and joystick */}
+        <div className="flex justify-between items-end p-4 flex-shrink-0 gap-6">
+          {/* Generated image on bottom left - takes up half the width */}
+          <div className="flex-1 flex flex-col items-center gap-2">
+            {/* <div className="text-xs text-muted-foreground">Generated Image</div> */}
+            <LatentSpaceVisualizer
+              input1={convertToLatentSpace(dotPosition.x)}
+              input2={convertToLatentSpace(dotPosition.y)}
+            />
+          </div>
+
+          {/* Joystick on bottom right */}
+          <div className="flex flex-col items-center gap-2">
+            <p className="text-xs text-muted-foreground">
+              Use arrow keys or drag
+            </p>
+            <div
+              ref={joystickRef}
+              className="relative bg-gray-200 rounded-full shadow-inner cursor-pointer select-none"
+              style={{
+                width: JOYSTICK_SIZE,
+                height: JOYSTICK_SIZE,
+              }}
+              onMouseDown={handleJoystickStart}
+              onTouchStart={handleJoystickStart}
+            >
+              <div
+                ref={knobRef}
+                className="absolute bg-gray-600 rounded-full shadow-lg transition-transform"
+                style={{
+                  width: KNOB_SIZE,
+                  height: KNOB_SIZE,
+                  left: "50%",
+                  top: "50%",
+                  transform: `translate(-50%, -50%) translate(${joystickPosition.x}px, ${joystickPosition.y}px)`,
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
